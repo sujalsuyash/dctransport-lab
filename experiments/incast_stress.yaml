@@ -1,0 +1,38 @@
+experiment_name: incast_stress
+seed: 42
+repetitions: 3
+
+collector:
+  poll_interval_s: 0.01   # sample switch queue every 10 ms
+
+topology:
+  type: single_switch
+  num_senders: 24         # 24 senders -> 1 switch -> 1 receiver
+  bandwidth_mbps: 100
+  delay_ms: 0.5           # 1 ms base RTT
+  buffer_bytes: 60000     # tight 60 KB switch buffer (~40 packets)
+  ecn_threshold_bytes: 15000  # 15 KB ECN threshold (~10 packets)
+
+workload:
+  type: incast
+  flow_size_kb: 64        # short 64 KB RPC replies
+  warmup_rounds: 1
+  rounds: 6
+
+protocols:
+  - name: reno
+    cc: reno
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic
+    cc: cubic
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic_ecn
+    cc: cubic
+    ecn: 1
+    qdisc: red
+  - name: dctcp
+    cc: dctcp
+    ecn: 1
+    qdisc: red

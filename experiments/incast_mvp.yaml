@@ -1,0 +1,31 @@
+experiment_name: incast_mvp
+seed: 42
+repetitions: 3
+
+topology:
+  type: single_switch
+  num_senders: 8          # 8 senders -> 1 switch -> 1 receiver
+  bandwidth_mbps: 100     # bottleneck link speed
+  delay_ms: 0.5           # 0.5ms each way = 1ms base RTT
+  buffer_bytes: 150000    # 150 KB switch buffer (~100 packets)
+  ecn_threshold_bytes: 30000  # 30 KB ECN marking threshold (~20 packets)
+
+workload:
+  type: incast
+  flow_size_kb: 256       # each sender sends 256 KB simultaneously
+  warmup_rounds: 1        # discard first round transients
+  rounds: 5               # measured synchronized bursts per repetition
+  
+protocols:
+  - name: reno
+    cc: reno
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic
+    cc: cubic
+    ecn: 0
+    qdisc: pfifo
+  - name: dctcp
+    cc: dctcp
+    ecn: 1
+    qdisc: red

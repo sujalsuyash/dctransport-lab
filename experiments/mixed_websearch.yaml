@@ -1,0 +1,40 @@
+experiment_name: mixed_websearch
+seed: 42
+repetitions: 3
+
+collector:
+  poll_interval_s: 0.01
+  save_timeseries: true
+
+topology:
+  type: single_switch
+  num_senders: 8
+  bandwidth_mbps: 100
+  delay_ms: 0.5             # 1 ms base RTT
+  buffer_bytes: 300000      # 300 KB buffer (~200 pkts = 24 ms max standing queue)
+  ecn_threshold_bytes: 20000  # 20 KB ECN threshold (~1.6 ms target queue)
+
+workload:
+  type: mixed
+  target_load: 0.60         # 60% bottleneck utilization (~44 flows/sec)
+  warmup_s: 3.0             # discard first 3s of Poisson arrivals
+  duration_s: 15.0          # 15s measured window (~650 measured flows/rep)
+  drain_timeout_s: 10.0
+
+protocols:
+  - name: reno
+    cc: reno
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic
+    cc: cubic
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic_ecn
+    cc: cubic
+    ecn: 1
+    qdisc: red
+  - name: dctcp
+    cc: dctcp
+    ecn: 1
+    qdisc: red

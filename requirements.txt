@@ -1,0 +1,10 @@
+# Core experiment orchestrator & YAML spec loading
+PyYAML>=6.0
+
+# Analysis & plotting (src/analysis/)
+numpy>=1.26
+pandas>=2.1
+matplotlib>=3.8
+
+# Note: Mininet is a system package on Ubuntu/Debian:
+# sudo apt install -y mininet openvswitch-switch iproute2 ethtool

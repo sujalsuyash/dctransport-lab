@@ -1,0 +1,43 @@
+experiment_name: leaf_spine_mixed
+seed: 42
+repetitions: 3
+
+collector:
+  poll_interval_s: 0.01
+  save_timeseries: true
+
+topology:
+  type: leaf_spine
+  num_spines: 2
+  num_leafs: 2
+  num_senders: 8
+  bandwidth_mbps: 100           # host <-> leaf links
+  fabric_bandwidth_mbps: 100    # each leaf <-> spine link (2x100 = 200 Mbps ECMP fabric)
+  delay_ms: 0.25                # 0.25 ms/hop -> ~1.5 ms base RTT across 3 hops
+  buffer_bytes: 300000          # 300 KB per egress port
+  ecn_threshold_bytes: 20000    # 20 KB ECN threshold on all fabric + downlink ports
+
+workload:
+  type: mixed
+  target_load: 0.60
+  warmup_s: 3.0
+  duration_s: 15.0
+  drain_timeout_s: 12.0
+
+protocols:
+  - name: reno
+    cc: reno
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic
+    cc: cubic
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic_ecn
+    cc: cubic
+    ecn: 1
+    qdisc: red
+  - name: dctcp
+    cc: dctcp
+    ecn: 1
+    qdisc: red

@@ -1,0 +1,27 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Raw experiment outputs (tracked summary plots live in docs/figures/)
+results/
+
+# Packet captures, logs & temp files
+*.pcap
+*.pcapng
+*.log
+*.tmp
+
+# Editor & OS artifacts
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

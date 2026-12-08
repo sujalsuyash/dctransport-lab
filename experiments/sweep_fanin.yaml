@@ -1,0 +1,44 @@
+experiment_name: sweep_fanin
+seed: 42
+repetitions: 3
+
+collector:
+  poll_interval_s: 0.01
+  save_timeseries: true
+
+sweep:
+  param: topology.num_senders
+  values: [8, 16, 24, 32]
+  label: "Number of Senders (Incast Fan-in)"
+
+topology:
+  type: single_switch
+  num_senders: 8            # overridden by sweep
+  bandwidth_mbps: 100
+  delay_ms: 0.5             # 1 ms base RTT
+  buffer_bytes: 60000       # 60 KB switch buffer (~40 packets)
+  ecn_threshold_bytes: 15000  # 15 KB ECN threshold (~10 packets)
+
+workload:
+  type: incast
+  flow_size_kb: 64
+  warmup_rounds: 1
+  rounds: 5
+
+protocols:
+  - name: reno
+    cc: reno
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic
+    cc: cubic
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic_ecn
+    cc: cubic
+    ecn: 1
+    qdisc: red
+  - name: dctcp
+    cc: dctcp
+    ecn: 1
+    qdisc: red

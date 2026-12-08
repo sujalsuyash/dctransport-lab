@@ -1,0 +1,40 @@
+experiment_name: sweep_ecn_k
+seed: 42
+repetitions: 3
+
+collector:
+  poll_interval_s: 0.01
+  save_timeseries: true
+
+sweep:
+  param: topology.ecn_threshold_bytes
+  values: [4500, 15000, 30000, 48000]
+  label: "ECN Marking Threshold K (bytes, 60 KB buffer)"
+
+topology:
+  type: single_switch
+  num_senders: 16
+  bandwidth_mbps: 100
+  delay_ms: 0.5             # 1 ms base RTT
+  buffer_bytes: 60000       # 60 KB switch buffer (~40 packets)
+  ecn_threshold_bytes: 15000  # overridden by sweep
+
+workload:
+  type: incast
+  flow_size_kb: 64
+  warmup_rounds: 1
+  rounds: 5
+
+protocols:
+  - name: cubic
+    cc: cubic
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic_ecn
+    cc: cubic
+    ecn: 1
+    qdisc: red
+  - name: dctcp
+    cc: dctcp
+    ecn: 1
+    qdisc: red
