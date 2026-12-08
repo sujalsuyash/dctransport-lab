@@ -1,6 +1,3 @@
-cat << 'EOF' > README.md
-# dctransport-lab
-
 A reproducible **Mininet + Linux `tc`** testbed for benchmarking data-center TCP congestion control (**Reno**, **CUBIC**, **CUBIC+ECN**, and **DCTCP**) under synchronized **Incast** bursts and **mixed Web-Search (mice + elephants)** traffic across both single-switch and 2-tier **Layer-3 Leaf-Spine ECMP** topologies.
 
 ---
