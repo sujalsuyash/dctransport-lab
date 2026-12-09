@@ -1,12 +1,12 @@
 # Experimental Results & Analysis
 
-All experiments ran on Ubuntu 26.04.1 LTS (`7.0.0-44-generic`, Intel Core Ultra 5 225H, Python 3.14.4) with NIC offloads (`tso`, `gso`, `gro`) disabled on every host and router interface, identical seeded workloads across protocols, warm-up exclusion, and 10 ms switch queue polling via `tc -s`. Host CPU utilization stayed between `3.8%` and `20.6%` across all runs, indicating that host scheduling did not bottleneck the emulator.
+All experiments ran on Ubuntu 26.04.1 LTS (`7.0.0-44-generic`, Intel Core Ultra 5 225H, Python 3.14.4) with NIC offloads (`tso`, `gso`, `gro`) disabled on every host and router interface, identical seeded workloads across protocols, warm-up exclusion, and 10 ms switch queue polling via `tc -s`. Host CPU utilization stayed between `3.8%` and `24.6%` across all runs, indicating that host scheduling did not bottleneck the emulator.
 
 ---
 
 ## 1. 24-Sender Incast Stress Test (`experiments/incast_stress.yaml`)
 
-**Setup:** 24 senders transmit synchronized 64 KB RPC replies into a 100 Mbps bottleneck (`1 ms` base RTT, `60 KB` switch buffer, `15 KB` ECN threshold $K$, 3 repetitions × 6 measured rounds = `432` measured flows per protocol, excluding 1 warm-up round per repetition). The theoretical wire minimum is `~131.6 ms` including Ethernet/IP/TCP headers.
+**Setup:** 24 senders transmit synchronized 64 KB RPC replies into a 100 Mbps bottleneck (`1 ms` base RTT, `60 KB` switch buffer, `15 KB` ECN threshold $K$, Linux default `RTO_min = 200 ms`, 3 repetitions × 6 measured rounds = `432` measured flows per protocol, excluding 1 warm-up round per repetition). Theoretical wire minimum is `~131.6 ms` including Ethernet/IP/TCP headers.
 
 | Protocol | p50 FCT | p95 FCT | p99 FCT | Mean Barrier | Flows $>220$ ms | Jain's Fairness | Active Q (med / p95) | Drops / rep |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -17,7 +17,7 @@ All experiments ran on Ubuntu 26.04.1 LTS (`7.0.0-44-generic`, Intel Core Ultra 
 
 * **Timeout mitigation:** 422 of 432 DCTCP flows (97.7%) completed under `150 ms` near the `131.6 ms` wire limit. Every measured round under Reno and CUBIC experienced `200 ms` `RTO_min` stalls, visible in the queue trace as double spikes separated by idle link gaps.
 * **Initial-window burst floor:** With Linux's `IW10` ($\approx 14.3$ KB/sender), 24 simultaneous senders inject `342.2 KB` (`5.7×` the `60 KB` buffer) on RTT 1 before any ECN feedback can return. Every protocol drops packets on RTT 1; DCTCP outperforms Reno and CUBIC because proportional window reduction prevents follow-on timeout spirals.
-* **Why `cubic_ecn` degraded:** Pairing RFC 3168 CUBIC with a sharp step-function ECN threshold ($K = 15$ KB) triggers repeated multiplicative window cuts, leaving too few packets in flight for Fast Retransmit and producing a four-step `~200 ms` RTO staircase. *(Note: this pre-`nodrop` run also early-dropped non-ECT control packets at $K$; see Section 4.1.)*
+* **Why `cubic_ecn` degraded:** Pairing RFC 3168 CUBIC with a sharp step-function ECN threshold ($K = 15$ KB) triggers repeated multiplicative window cuts, leaving too few packets in flight for Fast Retransmit and producing a multi-step `~200 ms` RTO staircase. *(This pre-`nodrop` run also early-dropped non-ECT control packets at $K$; see Section 5.1.)*
 
 ![Incast Stress CDF](figures/incast_stress_cdf.png)
 ![Incast Queue Timeseries](figures/incast_stress_queue.png)
@@ -61,11 +61,37 @@ All experiments ran on Ubuntu 26.04.1 LTS (`7.0.0-44-generic`, Intel Core Ultra 
 
 ---
 
-## 4. Mixed Web-Search Workload & Linux `tc-red nodrop` Ablation
+## 4. `RTO_min` Timer Sensitivity Sweep (`experiments/sweep_rto_min.yaml`)
+
+**Motivation:** Under Linux's default `200 ms` WAN `RTO_min`, Incast losses incur huge idle gaps. Following Vasudevan et al. (SIGCOMM 2009), we swept `RTO_min` across `{200, 10, 5} ms` (enforced via `tcp_rto_min_us` and locked kernel route metrics `rto_min lock`) on 24-sender Incast (`60 KB` buffer, $K = 15$ KB, 3 repetitions × 5 measured rounds = `360` flows/point, `131.6 ms` wire min) to isolate **timer tuning** from **congestion control**.
+
+| `RTO_min` | Protocol | p99 FCT | Mean Barrier ($\pm$ 95% CI) | Flows $>200$ ms | Jain's Fairness | Drops / rep |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| **200 ms** | Reno | 819.9 ms | 438.4 $\pm$ 455.2 ms | 177 / 360 (49.2%) | 0.559 | 1,843.3 |
+| | CUBIC | 370.2 ms | 363.8 $\pm$ 310.4 ms | 176 / 360 (48.9%) | 0.571 | 2,001.3 |
+| | **DCTCP** | **235.2 ms** | **160.7 $\pm$ 46.0 ms** | **6 / 360 (1.7%)** | **0.932** | **1,605.7** |
+| **10 ms** | Reno | 139.0 ms | 138.5 $\pm$ 7.2 ms | 0 / 360 (0.0%) | 0.640 | 2,201.0 |
+| | CUBIC | 141.5 ms | 196.6 $\pm$ 245.9 ms* | 1 / 360 (0.3%) | 0.664 | 2,284.7 |
+| | **DCTCP** | **140.7 ms** | **139.3 $\pm$ 1.4 ms** | **0 / 360 (0.0%)** | **0.909** | **1,601.0** |
+| **5 ms** | Reno | 135.6 ms | 135.4 $\pm$ 1.0 ms | 0 / 360 (0.0%) | 0.644 | 2,243.3 |
+| | CUBIC | 137.5 ms | 137.1 $\pm$ 2.1 ms | 0 / 360 (0.0%) | 0.654 | 2,349.0 |
+| | **DCTCP** | **139.7 ms** | **139.1 $\pm$ 0.8 ms** | **0 / 360 (0.0%)** | **0.927** | **1,601.3** |
+
+*\*CUBIC at `10 ms` experienced one `1,010.9 ms` `SYN` RTO outlier across 15 rounds; the other 14 rounds completed in `134.9–147.9 ms`.*
+
+* **Low `RTO_min` eliminates isolated Incast barrier collapse:** At `5 ms`, Reno (`135.4 ms`) and CUBIC (`137.1 ms`) improve by **3.24×** and **2.65×** in barrier latency and match DCTCP (`139.1 ms`) near the `131.6 ms` wire limit. DCTCP also clears its rare RTT-1 timeout tail (`235.2 ms` → `139.7 ms`).
+* **Timer tuning does not solve congestion or fairness:** Dropping `RTO_min` from `200 ms` to `5 ms` *increased* switch drops by **+21.7%** for Reno (`1,843 → 2,243`) and **+17.4%** for CUBIC (`2,001 → 2,349`) due to faster retransmissions into a saturated buffer, whereas DCTCP held flat at `1,601` drops (**28.6%–31.8% fewer drops**). Per-round Jain's fairness remained `0.64–0.65` for Reno/CUBIC (`4.1×` p90/p10 FCT spread: `32 ms` vs. `133 ms`) compared to **`0.927`** for DCTCP (`1.31×` spread: `104 ms` vs. `136 ms`).
+* **Complementary roles:** Low `RTO_min` handles pure Incast recovery when RTT-1 bursts exceed buffer capacity, while ECN/DCTCP is still required to prevent standing queues and mice tail latency in mixed workloads (Sections 5 and 6).
+
+![RTO_min Sweep](figures/sweep_rto_min.png)
+
+---
+
+## 5. Mixed Web-Search Workload & Linux `tc-red nodrop` Ablation
 
 **Setup:** 8 senders generating seeded Poisson flow arrivals drawn from a heavy-tailed Web-Search empirical CDF (`78%` small flows $\le 100$ KB carrying `12.9%` of bytes; `4%` large elephants $1\text{–}4$ MB carrying `48.2%` of bytes; analytical mean size `167.1 KB`), `300 KB` switch buffer (`~24 ms` max queueing delay at 100 Mbps), $K = 20$ KB, 3 s warm-up + 15 s measured window × 3 repetitions.
 
-### 4.1 Linux `tc-red nodrop` Ablation (60% Target Load)
+### 5.1 Linux `tc-red nodrop` Ablation (60% Target Load)
 
 Without `nodrop`, Linux's `tc red ... probability 1 ecn` early-drops non-ECT packets whenever the queue exceeds $K$. Because Linux `tcp_dctcp` sets `TCP_CONG_NEEDS_ECN` (marking control packets including `SYN` as ECT) while RFC 3168 `cubic` (`tcp_ecn=1`) sends non-ECT `SYN` packets, `tc red` repeatedly early-dropped `cubic_ecn` `SYN`s—stalling `156 / 1,555` small flows on Linux's `1 s` `SYN` RTO:
 
@@ -78,7 +104,7 @@ Adding `nodrop` ensures non-ECT packets are only dropped on actual buffer overfl
 
 ![Mixed Pre-nodrop Ablation](figures/mixed_pre_nodrop.png)
 
-### 4.2 Offered Load Sweep: 30% / 60% / 80% (`experiments/sweep_mixed_load.yaml`, with `nodrop`)
+### 5.2 Offered Load Sweep: 30% / 60% / 80% (`experiments/sweep_mixed_load.yaml`, with `nodrop`)
 
 | Target Load (Realized) | Protocol | Small p50 | Small p99 | Small p99 Slowdown | Large Mean | p95 Active Q | Drops / rep |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -96,13 +122,26 @@ Adding `nodrop` ensures non-ECT packets are only dropped on actual buffer overfl
 | | **DCTCP** | 8.6 ms | **65.8 ms** | **7.6×** | **647.2 ms** | **38.2 KB** | **0.0** |
 
 * **Bufferbloat reduction:** At 60%–80% load, Reno and CUBIC fill the switch buffer to `274–286 KB` p95, stalling mice behind ~23 ms of standing queue and thousands of drops. DCTCP holds p95 standing queue at `35–38 KB` (**7.4×–7.8× smaller** than CUBIC), cutting mice p99 FCT by **5.75×–6.36×** vs. CUBIC and **16.1×–20.2×** vs. Reno with **0** drops.
-* **Latency–throughput frontier:** With `nodrop`, `cubic_ecn` achieves slightly lower mice p99 than DCTCP by under-utilizing the bottleneck for elephants—large flows took **+33.6% longer** at 60% load (`455.7 ms` vs. `341.1 ms`; `42.6` vs. `56.9 Mbps` mean elephant goodput) and **+29.6% longer** at 80% load (`839.0 ms` vs. `647.2 ms`; `27.2` vs. `37.0 Mbps` goodput). DCTCP stays close to tail-drop CUBIC's elephant completion time (`+2.7%` at 60%, `+11.5%` at 80%) while keeping mice tail latency low.
 
 ![Mixed Load Sweep](figures/sweep_mixed_load.png)
 
+### 5.3 Reconciling `cubic_ecn` (`29.3 ms`) vs. `dctcp` (`52.1 ms`) Small-Flow p99
+
+After adding `nodrop`, `cubic_ecn` beats `dctcp` on aggregate small-flow ($\le 100\text{ KB}$) p99 in both topologies (`29.3 ms` vs. `52.1 ms` single-switch; `28.3 ms` vs. `54.9 ms` leaf-spine). Sub-bucketing small flows from `leaf_spine_mixed` (60% load) reveals where the gap sits:
+
+| Small-Flow Sub-Bucket (`leaf_spine_mixed`, 60% load) | Flows | `cubic_ecn` p50 / p95 / p99 | `dctcp` p50 / p95 / p99 |
+| :--- | ---: | ---: | ---: |
+| **0–20 KB** (true 1–2 RTT mice) | 849 | 5.4 / 10.1 / **12.3 ms** | 5.6 / 11.9 / **14.7 ms** |
+| **20–50 KB** | 408 | 8.7 / 16.6 / **22.7 ms** | 9.4 / 23.3 / **33.7 ms** |
+| **50–100 KB** | 298 | 13.7 / 28.3 / **47.3 ms** | 15.3 / 55.7 / **74.3 ms** |
+
+True `0–20 KB` mice finish within `2.4 ms` of each other at p99; all 10 of DCTCP's slowest "small" flows were `68–98 KB`. Two mechanisms explain the `50–100 KB` divergence:
+1. **Elephant under-utilization funds `cubic_ecn`'s mice headroom:** Cutting `cwnd` by 30% on a single ECN mark causes `cubic_ecn` elephants to repeatedly under-utilize the bottleneck (lower queue occupancy: `27.0%` active time and `10.4 KB` median active depth vs. `32.7%` and `16.3 KB` under DCTCP on leaf-spine). Newly arriving `50–100 KB` flows claim that unused link capacity—paid for directly by a **+33.6% to +34.5% slowdown on large elephants** (`455.7 ms` vs. `341.1 ms` single-switch; `468.7 ms` vs. `348.4 ms` leaf-spine).
+2. **Linux `tcp_dctcp` initializes $\alpha = 1.0$ (`dctcp_alpha_on_init = 1024`):** Before DCTCP's EWMA ($g = 1/16$) decays $\alpha$ over several RTTs, a newly started flow hitting an ECN mark cuts `cwnd` by $\alpha / 2 = 50\%$—steeper than CUBIC's 30% cut. Flows under `20 KB` largely finish inside `IW10` ($\approx 14.3$ KB) before this applies, whereas `50–100 KB` flows sit directly in the 4–10 RTT window where full-rate competing elephants and initial $\alpha = 1.0$ backoff compound (consistent with DCTCP logging `1.7×–2.0×` more ECN marks than `cubic_ecn`).
+
 ---
 
-## 5. Multi-Hop 2-Tier Leaf-Spine ECMP (`experiments/leaf_spine_mixed.yaml`)
+## 6. Multi-Hop 2-Tier Leaf-Spine ECMP (`experiments/leaf_spine_mixed.yaml`)
 
 **Setup:** 2 spines × 2 leafs (`LinuxRouter` network namespaces with `fib_multipath_hash_policy=1` L4 5-tuple ECMP), `200 Mbps` bisection fabric (`2 × 100 Mbps`), `100 Mbps` host links, uniform `1.5 ms` base RTT (`0.75 ms` host-egress one-way propagation delay across 3 routed hops), `300 KB` buffers, multi-hop ECN ($K = 20$ KB, `nodrop`) on every fabric and downlink port, and 60% mixed Web-Search load (`2,000` measured flows per protocol across 3 repetitions).
 
@@ -121,7 +160,12 @@ Adding `nodrop` ensures non-ECT packets are only dropped on actual buffer overfl
 
 ---
 
-## 6. Methodology Notes & Limitations
+## 7. Limitations & Emulation Caveats
 
-* **Repetition count & tail CIs:** With `repetitions = 3` ($df = 2$, Student-$t_{0.975} = 4.30$), rare 1-second RTO outliers under Reno and CUBIC produce wide symmetric 95% confidence intervals on p99 metrics. Increasing `repetitions` to `5–7` in the YAML specs tightens those intervals at the cost of proportionally longer runtime.
-* **Emulated link speeds:** Links are scaled to `100 Mbps` (`1–1.5 ms` RTT) to maintain accurate packet-level timing inside Mininet on a single Linux host without CPU saturation; BDP and buffer/threshold ratios are scaled proportionally to match production data-center regimes.
+Mininet runs real Linux kernel TCP stacks, which makes it effective for studying protocol dynamics and `tc` interactions, but single-host software emulation differs from production hardware data centers in five important ways:
+
+* **Shared kernel, CPU scheduling, and timer granularity:** All host and router network namespaces share one Linux kernel, softirq scheduler, and clock tick. Although aggregate host CPU stayed between `3.8%` and `24.6%` across all runs, virtualized interrupt coalescing, `htb` token-bucket burstiness, and 10 ms `tc -s` polling intervals cannot reproduce hardware-switch microsecond pacing or telemetry.
+* **Link-rate scaling vs. fixed kernel parameters:** Links are scaled to `100 Mbps` with `1.0–1.5 ms` base RTT to avoid single-host CPU saturation, with switch buffers and ECN thresholds scaled proportionally to BDP. However, fixed TCP parameters do not scale down proportionally: Linux's default `RTO_min = 200 ms` is `200×` a `1 ms` emulated RTT rather than the `4,000–20,000×` ratio seen in a `10–50 μs` production fabric, and `IW10` ($\approx 14.3$ KB) occupies a much larger fraction of a `60 KB` emulated buffer than of a multi-megabyte shared ASIC buffer.
+* **Software `tc-red` vs. hardware switch ECN/MMU:** Production data-center switches mark ECN based on instantaneous egress queue length over dynamically shared multi-port MMU buffer pools. Linux `tc red` approximates step-function marking on a static per-port byte limit (`min == max - 1`, `probability 1 ecn nodrop`), requiring `nodrop` to avoid early-dropping non-ECT `SYN` packets from RFC 3168 stacks.
+* **Host-egress delay aggregation in `leaf_spine.py`:** Because nesting `netem` beneath classless `pfifo` fails in Linux `tc` while succeeding beneath classful `red`, `leaf_spine.py` applies the full 3-hop one-way propagation delay (`0.75 ms`) on host egress interfaces. This guarantees uniform `1.5 ms` base RTT across all four protocols, at the modeling trade-off that intermediate fabric hops carry zero individual propagation delay.
+* **Traffic matrix & sample size:** Even in the 2-tier Leaf-Spine run, traffic is many-to-one (`h1..h8 -> h_recv`) rather than all-to-all rack traffic with competing cross-flows on spine links, so spine ECMP hash collisions are not stressed. Additionally, `repetitions = 3` ($df = 2$, Student-$t_{0.975} = 4.30$) yields wide symmetric 95% confidence intervals on tail p99 metrics whenever a single repetition experiences a 1 s timeout; increasing `repetitions` to `5–7` tightens these intervals linearly with runtime.

@@ -1,0 +1,41 @@
+experiment_name: sweep_rto_min
+seed: 42
+repetitions: 3
+
+collector:
+  poll_interval_s: 0.01
+  save_timeseries: true
+
+sweep:
+  param: topology.rto_min_ms
+  values: [200, 10, 5]
+  label: "TCP RTO_min (ms, N=24 Incast)"
+
+topology:
+  type: single_switch
+  num_senders: 24
+  bandwidth_mbps: 100
+  delay_ms: 0.5
+  buffer_bytes: 60000
+  ecn_threshold_bytes: 15000
+  rto_min_ms: 200             # overridden by sweep
+
+workload:
+  type: incast
+  flow_size_kb: 64
+  warmup_rounds: 1
+  rounds: 5
+
+protocols:
+  - name: reno
+    cc: reno
+    ecn: 0
+    qdisc: pfifo
+  - name: cubic
+    cc: cubic
+    ecn: 0
+    qdisc: pfifo
+  - name: dctcp
+    cc: dctcp
+    ecn: 1
+    qdisc: red

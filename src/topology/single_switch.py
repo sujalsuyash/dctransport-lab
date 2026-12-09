@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Single-switch star topology builder with Linux tc rate, delay, and ECN setup."""
+"""Single-switch star topology builder with Linux tc rate, delay, ECN, and RTO_min setup."""
 
 from mininet.net import Mininet
 from mininet.node import OVSBridge
@@ -43,11 +42,29 @@ def _apply_queue_qdisc(
         switch.cmd(
             f"tc qdisc add dev {iface} parent 1:10 handle 10: red "
             f"limit {limit_th} min {min_th} max {max_th} avpkt 1500 "
-            #f"burst {burst} bandwidth {bandwidth_mbps}mbit probability 1 ecn nodrop"
             f"burst {burst} bandwidth {bandwidth_mbps}mbit probability 1 ecn nodrop"
         )
     else:
         raise ValueError(f"Unsupported qdisc '{qdisc}' (expected 'pfifo' or 'red')")
+
+
+def _apply_rto_min(host, rto_min_ms: float) -> None:
+    """Configure TCP RTO_min via sysctl (Linux 6.11+) with per-route fallback."""
+    rto_us = max(1000, int(round(float(rto_min_ms) * 1000)))
+    res = host.cmd(f"sysctl -w net.ipv4.tcp_rto_min_us={rto_us} 2>/dev/null")
+    if "tcp_rto_min_us" in res:
+        return
+
+    # Fallback for kernels < 6.11: apply rto_min on the host's connected subnet route
+    intf_name = host.defaultIntf().name
+    route_out = host.cmd(f"ip route show dev {intf_name}").strip().splitlines()
+    if route_out:
+        prefix = route_out[0].split()[0]
+        rto_ms = max(1, int(round(float(rto_min_ms))))
+        host.cmd(
+            f"ip route change {prefix} dev {intf_name} "
+            f"proto kernel scope link src {host.IP()} rto_min {rto_ms}ms"
+        )
 
 
 def build_single_switch_net(topo_cfg: dict, proto_cfg: dict) -> tuple[Mininet, dict]:
@@ -57,6 +74,7 @@ def build_single_switch_net(topo_cfg: dict, proto_cfg: dict) -> tuple[Mininet, d
     delay_ms = float(topo_cfg["delay_ms"])
     buffer_bytes = int(topo_cfg["buffer_bytes"])
     ecn_th = int(topo_cfg.get("ecn_threshold_bytes", 30000))
+    rto_min_ms = topo_cfg.get("rto_min_ms")
 
     cc = proto_cfg["cc"]
     ecn = int(proto_cfg["ecn"])
@@ -72,7 +90,7 @@ def build_single_switch_net(topo_cfg: dict, proto_cfg: dict) -> tuple[Mininet, d
         senders = [net.get(f"h{i}") for i in range(1, num_senders + 1)]
         all_hosts = senders + [receiver]
 
-        # Disable TSO/GSO/GRO and silence IPv6 chatter on all hosts
+        # Disable TSO/GSO/GRO, silence IPv6 chatter, and set CC/ECN/RTO_min on all hosts
         for host in all_hosts:
             for intf in host.intfList():
                 if intf.name != "lo":
@@ -84,6 +102,8 @@ def build_single_switch_net(topo_cfg: dict, proto_cfg: dict) -> tuple[Mininet, d
             host.cmd(
                 f"sysctl -w net.ipv4.tcp_congestion_control={cc} net.ipv4.tcp_ecn={ecn}"
             )
+            if rto_min_ms is not None:
+                _apply_rto_min(host, float(rto_min_ms))
 
         for intf in switch.intfList():
             if intf.name != "lo":
@@ -95,10 +115,11 @@ def build_single_switch_net(topo_cfg: dict, proto_cfg: dict) -> tuple[Mininet, d
             sender.cmd(f"ping -c 1 -W 1 {recv_ip}")
 
         # Add host-side propagation delay after ARP warm-up
-        for host in all_hosts:
-            host.cmd(
-                f"tc qdisc add dev {host.defaultIntf().name} root netem delay {delay_ms}ms"
-            )
+        if delay_ms > 0:
+            for host in all_hosts:
+                host.cmd(
+                    f"tc qdisc add dev {host.defaultIntf().name} root netem delay {delay_ms}ms"
+                )
 
         # Rate-limit each sender's switch port
         for sender in senders:
